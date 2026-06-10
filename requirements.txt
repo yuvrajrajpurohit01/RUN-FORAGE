@@ -1,0 +1,14 @@
+fastapi
+uvicorn
+pydantic
+openai
+sentence-transformers
+faiss-cpu
+scikit-learn
+numpy
+pymongo
+python-dotenv
+requests
+streamlit
+
+

@@ -1,0 +1,237 @@
+runforge/
+│
+├── backend/
+│   │
+│   ├── data/
+│   │   ├── sample_incidents/
+│   │   │   ├── db_incidents.json         # fake database incident tickets
+│   │   │   ├── deploy_incidents.json     # fake deployment incident tickets
+│   │   │   └── auth_incidents.json       # fake auth/login incident tickets
+│   │   │
+│   │   ├── generated_runbooks/           # all generated runbooks save here
+│   │   │   └── .gitkeep                  # keeps empty folder in git
+│   │   │
+│   │   └── faiss_index/                  # FAISS vector index saves here
+│   │       └── .gitkeep
+│   │
+│   ├── ingestion/                        # everything about loading incidents
+│   │   ├── __init__.py
+│   │   ├── schema.py                     # defines what an incident looks like
+│   │   └── loader.py                     # reads JSON files, returns incidents
+│   │
+│   ├── embeddings/                       # turning text into vectors
+│   │   ├── __init__.py
+│   │   ├── embedder.py                   # loads model, encodes text to vector
+│   │   ├── faiss_store.py                # builds index, saves, loads, searches
+│   │   └── clusterer.py                  # DBSCAN groups similar vectors
+│   │
+│   ├── extraction/                       # the LLM brain of the system
+│   │   ├── __init__.py
+│   │   ├── prompts.py                    # all OpenAI prompt templates live here
+│   │   └── extractor.py                  # calls OpenAI API, parses JSON back
+│   │
+│   ├── runbooks/                         # building the final runbook output
+│   │   ├── __init__.py
+│   │   ├── models.py                     # defines what a runbook looks like
+│   │   ├── scorer.py                     # calculates confidence % per step
+│   │   └── generator.py                  # assembles runbook, saves to JSON file
+│   │
+│   ├── rag/                              # retrieval augmented generation layer
+│   │   ├── __init__.py
+│   │   ├── retriever.py                  # embeds new incident, searches FAISS
+│   │   └── responder.py                  # fetches runbook, refines with LLM
+│   │
+│   ├── api/                              # FastAPI — the bridge to Streamlit
+│   │   ├── __init__.py
+│   │   ├── main.py                       # FastAPI app, CORS settings, startup
+│   │   ├── dependencies.py               # shared objects (embedder, config)
+│   │   └── routes/
+│   │       ├── __init__.py
+│   │       ├── ingest.py                 # POST /api/ingest
+│   │       │                             # save new incident to JSON
+│   │       ├── pipeline.py               # POST /api/pipeline/run
+│   │       │                             # trigger full clustering + extraction
+│   │       ├── runbooks.py               # GET  /api/runbooks
+│   │       │                             # GET  /api/runbooks/{id}
+│   │       │                             # list and fetch runbooks from JSON
+│   │       └── search.py                 # POST /api/search
+│   │                                     # RAG — paste incident, get runbook
+│   │
+│   ├── pipeline/
+│   │   └── run_pipeline.py               # runs everything end to end
+│   │                                     # load → embed → cluster → extract
+│   │                                     # → score → generate → save
+│   │
+│   ├── tests/
+│   │   ├── test_embedder.py              # test embedding works
+│   │   ├── test_extractor.py             # test LLM extraction works
+│   │   ├── test_rag.py                   # test retrieval works
+│   │   └── test_api.py                   # test API endpoints work
+│   │
+│   ├── config.py                         # loads all .env variables
+│   ├── .env                              # your secret keys — never push to git
+│   ├── Dockerfile                        # containerize backend
+│   └── requirements.txt                  # all packages
+│
+├── streamlit_app/                        # entire frontend lives here
+│   │
+│   ├── app.py                            # entry point, page config, sidebar
+│   ├── api_client.py                     # all requests calls to FastAPI
+│   │
+│   ├── pages/
+│   │   ├── 1_Search.py                   # paste incident → get runbook
+│   │   │                                 # this is your main demo page
+│   │   ├── 2_All_Runbooks.py             # browse all generated runbooks
+│   │   └── 3_Run_Pipeline.py             # trigger pipeline, see results
+│   │
+│   └── components/
+│       ├── runbook_card.py               # renders one runbook cleanly
+│       ├── confidence_badge.py           # green/amber/red based on score
+│       └── incident_form.py              # textarea + submit button
+│
+├── docker-compose.yml                    # runs backend together
+└── README.md                             # project explanation 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
