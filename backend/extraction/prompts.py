@@ -36,8 +36,3 @@ Return ONLY this JSON:
   "total_incidents": {len(incidents)}
 }}
 """
-
-
-
-
-
