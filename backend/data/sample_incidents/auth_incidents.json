@@ -1,0 +1,152 @@
+[
+  {
+    "id": "AUTH-001",
+    "title": "JWT secret rotated without invalidating active sessions",
+    "description": "Security team rotated the JWT signing secret as part of scheduled rotation. All active user sessions were immediately invalidated. 100% of logged-in users were logged out simultaneously. Support tickets spiked.",
+    "severity": "P1",
+    "tags": ["auth", "jwt", "session", "secret-rotation", "logout"],
+    "resolution_notes": "Reverted to old JWT secret temporarily to restore sessions. Implemented dual-secret validation — accept tokens signed by both old and new secret during a 24-hour transition window. Rolled out new secret with graceful transition. Communicated to users that re-login was required after transition window.",
+    "source": "manual",
+    "created_at": "2024-01-12"
+  },
+  {
+    "id": "AUTH-002",
+    "title": "OAuth callback URL mismatch after domain migration",
+    "description": "Production domain was migrated from app.runforge.io to runforge.app. OAuth callback URLs in Google and GitHub provider configs were not updated. All OAuth logins failed with redirect_uri_mismatch error.",
+    "severity": "P1",
+    "tags": ["auth", "oauth", "google", "github", "callback-url", "domain"],
+    "resolution_notes": "Updated authorized redirect URIs in Google Cloud Console and GitHub OAuth app settings. Changes propagated within 2 minutes. Verified login flow end-to-end for both providers. Added OAuth callback URLs to the domain migration checklist.",
+    "source": "manual",
+    "created_at": "2024-01-20"
+  },
+  {
+    "id": "AUTH-003",
+    "title": "Redis session store unreachable — all users logged out",
+    "description": "Redis instance hosting session data became unreachable due to a network ACL change. Every authenticated request failed session lookup and returned 401. Full authentication outage for 14 minutes.",
+    "severity": "P1",
+    "tags": ["auth", "redis", "session", "network", "acl"],
+    "resolution_notes": "Reverted the network ACL change that blocked traffic on port 6379. Redis connectivity restored. Sessions were still valid in Redis (they had not expired). Users who attempted access during the outage needed to re-login. Added Redis connectivity to the health check endpoint.",
+    "source": "manual",
+    "created_at": "2024-01-28"
+  },
+  {
+    "id": "AUTH-004",
+    "title": "Token refresh endpoint returning 500 — silent user logouts",
+    "description": "Token refresh endpoint began returning 500 due to a null pointer exception introduced in the previous deploy. Access tokens expired, refresh silently failed, and users were logged out without explanation. Error not caught by monitoring for 35 minutes.",
+    "severity": "P2",
+    "tags": ["auth", "jwt", "token-refresh", "500-error", "session"],
+    "resolution_notes": "Rolled back the previous deploy. Refresh endpoint recovered immediately. Fixed the null pointer exception — a missing null check on an optional user field. Added token refresh endpoint to synthetic monitoring with 1-minute check interval.",
+    "source": "manual",
+    "created_at": "2024-02-06"
+  },
+  {
+    "id": "AUTH-005",
+    "title": "MFA codes rejected — clock skew between server and TOTP",
+    "description": "TOTP-based MFA codes began failing for all users. Root cause was NTP sync failure on the auth server — system clock drifted 3 minutes forward. TOTP window is 30 seconds; 3-minute drift caused all codes to be invalid.",
+    "severity": "P1",
+    "tags": ["auth", "mfa", "totp", "ntp", "clock-skew"],
+    "resolution_notes": "Restarted NTP daemon (systemctl restart ntp). Clock corrected within 60 seconds. Extended TOTP validation window to ±1 step (90 second tolerance) as a safeguard. Added NTP sync status to infrastructure monitoring dashboard.",
+    "source": "manual",
+    "created_at": "2024-02-15"
+  },
+  {
+    "id": "AUTH-006",
+    "title": "Password reset tokens not expiring — security vulnerability",
+    "description": "Password reset tokens were being generated without TTL in Redis. Tokens remained valid indefinitely. Discovered during a security review — no active exploitation confirmed, but treated as P1 due to security risk.",
+    "severity": "P1",
+    "tags": ["auth", "password-reset", "security", "redis", "token-expiry"],
+    "resolution_notes": "Deployed hotfix to set 1-hour TTL on all new password reset tokens. Ran script to delete all existing reset tokens from Redis (forcing users who had open resets to request a new one). Added TTL verification to token creation unit tests.",
+    "source": "manual",
+    "created_at": "2024-02-23"
+  },
+  {
+    "id": "AUTH-007",
+    "title": "Login rate limiting triggered for legitimate users",
+    "description": "Rate limiter was configured per-IP, not per-user. A corporate office with many users behind a shared NAT IP hit the 50 requests/minute limit. Entire office was locked out of login for up to 15 minutes at a time.",
+    "severity": "P2",
+    "tags": ["auth", "rate-limiting", "login", "nat", "ip"],
+    "resolution_notes": "Switched rate limiting key from IP to (IP + username) combination for login endpoint. Increased per-IP threshold from 50 to 200 to accommodate shared NAT scenarios. Deployed fix and confirmed corporate users could log in without hitting limits.",
+    "source": "manual",
+    "created_at": "2024-03-04"
+  },
+  {
+    "id": "AUTH-008",
+    "title": "SAML assertion signature validation disabled in staging config",
+    "description": "Staging SAML config with signature validation disabled was accidentally copied to production during a config migration. SAML assertions were accepted without signature verification for 2 hours.",
+    "severity": "P1",
+    "tags": ["auth", "saml", "sso", "security", "signature-validation"],
+    "resolution_notes": "Immediately re-enabled signature validation in production SAML config. Audited all SAML logins during the 2-hour window — no evidence of exploitation found. Separated staging and production config files into clearly named directories. Added signature validation as a config assertion in startup checks.",
+    "source": "manual",
+    "created_at": "2024-03-12"
+  },
+  {
+    "id": "AUTH-009",
+    "title": "Bcrypt hashing too slow after cost factor increase",
+    "description": "Security team increased bcrypt cost factor from 10 to 14 during a hardening exercise. Login endpoint latency increased from 120ms to 4.2 seconds. CPU on auth servers hit 100%. Login queue backed up.",
+    "severity": "P2",
+    "tags": ["auth", "bcrypt", "performance", "hashing", "cpu"],
+    "resolution_notes": "Reduced bcrypt cost factor to 12 as a compromise between security and performance. Auth service CPU dropped to 35%. Login latency returned to ~400ms. Spun up two additional auth service instances to handle load during transition. Scheduled async re-hashing of existing passwords at the new cost factor.",
+    "source": "manual",
+    "created_at": "2024-03-20"
+  },
+  {
+    "id": "AUTH-010",
+    "title": "Session cookie SameSite flag broke OAuth on mobile browsers",
+    "description": "Security headers update set session cookies to SameSite=Strict. OAuth flows involve cross-site redirects — the session cookie was dropped after redirect, causing OAuth callbacks to fail with no active session found error on mobile Safari.",
+    "severity": "P2",
+    "tags": ["auth", "session", "cookie", "samesite", "oauth", "mobile"],
+    "resolution_notes": "Changed SameSite flag to Lax for the session cookie — Lax allows cookies to be sent on top-level navigations like OAuth redirects. Strict was unnecessarily restrictive for this use case. Verified OAuth login on Safari iOS, Chrome Android, and Firefox mobile.",
+    "source": "manual",
+    "created_at": "2024-03-28"
+  },
+  {
+    "id": "AUTH-011",
+    "title": "Admin account locked out — password policy change",
+    "description": "New password policy enforced a 90-day rotation requirement. The shared admin account password was 4 months old. Admin account was auto-locked during an on-call rotation, preventing infrastructure access during a separate incident.",
+    "severity": "P2",
+    "tags": ["auth", "admin", "password-policy", "account-lockout", "on-call"],
+    "resolution_notes": "Used break-glass procedure to unlock the admin account via direct database update. Reset password to meet new policy. Replaced shared admin password with individual IAM accounts with admin privileges. Removed the shared admin account. Excluded break-glass accounts from automatic lockout policy.",
+    "source": "manual",
+    "created_at": "2024-04-05"
+  },
+  {
+    "id": "AUTH-012",
+    "title": "Third-party SSO provider outage — login unavailable",
+    "description": "Okta experienced a regional outage for 55 minutes. All users authenticating via SSO could not log in. No fallback authentication method was available for SSO-only accounts.",
+    "severity": "P2",
+    "tags": ["auth", "sso", "okta", "third-party", "outage", "fallback"],
+    "resolution_notes": "During outage: communicated status to users via status page. After recovery: implemented email+password fallback for all SSO accounts. Required users to set a backup password at next login. Added Okta health check to our monitoring with alert if SSO provider becomes unreachable.",
+    "source": "manual",
+    "created_at": "2024-04-13"
+  },
+  {
+    "id": "AUTH-013",
+    "title": "JWT expiry too short — mobile users logged out every 15 minutes",
+    "description": "Access token TTL was set to 15 minutes (copied from a web-focused service). Mobile app did not implement silent refresh correctly. Mobile users were forced to re-authenticate every 15 minutes, causing significant UX complaints.",
+    "severity": "P3",
+    "tags": ["auth", "jwt", "token-expiry", "mobile", "ux", "refresh"],
+    "resolution_notes": "Increased access token TTL to 60 minutes for mobile clients (identified via User-Agent). Fixed silent refresh logic in mobile app to proactively refresh 5 minutes before expiry. Released app update and server-side change simultaneously.",
+    "source": "manual",
+    "created_at": "2024-04-21"
+  },
+  {
+    "id": "AUTH-014",
+    "title": "Account enumeration via login error messages",
+    "description": "Security researcher reported that login endpoint returned different error messages for 'account not found' vs 'wrong password'. Allowed enumeration of valid usernames. Treated as P2 security vulnerability.",
+    "severity": "P2",
+    "tags": ["auth", "security", "enumeration", "login", "error-message"],
+    "resolution_notes": "Unified all login failure responses to a single generic message: 'Invalid email or password'. Applied same constant-time response regardless of failure reason to prevent timing-based enumeration. Added account enumeration test to security regression suite.",
+    "source": "manual",
+    "created_at": "2024-04-29"
+  },
+  {
+    "id": "AUTH-015",
+    "title": "Refresh token reuse attack — token not invalidated after use",
+    "description": "Security audit found that refresh tokens were not invalidated after being used — a single refresh token could be used to generate access tokens indefinitely. Critical security flaw identified in token rotation implementation.",
+    "severity": "P1",
+    "tags": ["auth", "jwt", "refresh-token", "security", "token-rotation"],
+    "resolution_notes": "Deployed hotfix implementing refresh token rotation — each use of a refresh token issues a new refresh token and invalidates the old one. Invalidated all existing refresh tokens, forcing all users to re-authenticate. Added refresh token reuse detection — second use of the same token now flags the account and revokes all sessions.",
+    "source": "manual",
+    "created_at": "2024-05-10"
+  }
+]
