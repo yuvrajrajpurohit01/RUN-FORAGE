@@ -1,0 +1,152 @@
+[
+  {
+    "id": "DB-001",
+    "title": "PostgreSQL connection pool exhausted during peak traffic",
+    "description": "All available connections in the PostgreSQL pool were consumed. New requests began failing with 'too many clients' error. Observed spike in concurrent API requests at 14:32 UTC.",
+    "severity": "P1",
+    "tags": ["database", "postgres", "connection-pool", "timeout"],
+    "resolution_notes": "Restarted the connection pool manager. Increased max_connections from 100 to 200 in postgresql.conf. Deployed connection pooler (PgBouncer) to manage load. Monitored pool utilization for 30 minutes post-fix.",
+    "source": "manual",
+    "created_at": "2024-01-15"
+  },
+  {
+    "id": "DB-002",
+    "title": "Database replica lag exceeded 60 seconds",
+    "description": "Read replica fell behind primary by over 60 seconds. Read traffic was routed to replica, causing stale data to be served to users. Alerts triggered on replica lag metric.",
+    "severity": "P2",
+    "tags": ["database", "postgres", "replication", "lag"],
+    "resolution_notes": "Redirected all read traffic to primary temporarily. Identified long-running write transaction on primary causing replica stall. Killed the blocking query. Replica caught up within 8 minutes. Restored read traffic to replica.",
+    "source": "manual",
+    "created_at": "2024-01-22"
+  },
+  {
+    "id": "DB-003",
+    "title": "MongoDB disk usage at 95% — writes failing",
+    "description": "MongoDB data volume reached 95% capacity. Write operations started failing with insufficient storage error. Backfill job running overnight had generated unexpected volume of documents.",
+    "severity": "P1",
+    "tags": ["database", "mongodb", "disk", "storage"],
+    "resolution_notes": "Paused the backfill job immediately. Deleted stale temp collections from previous migrations (freed 40GB). Extended EBS volume from 500GB to 800GB via AWS console. Resumed backfill job with rate limiting enabled.",
+    "source": "manual",
+    "created_at": "2024-02-03"
+  },
+  {
+    "id": "DB-004",
+    "title": "Slow queries degrading checkout service response time",
+    "description": "P99 latency on checkout API climbed from 200ms to 4.5s. Traced to a missing index on the orders table. Full table scans occurring on every checkout request.",
+    "severity": "P2",
+    "tags": ["database", "postgres", "slow-query", "index", "performance"],
+    "resolution_notes": "Used pg_stat_statements to identify the offending query. Created index on orders(user_id, created_at) concurrently to avoid table lock. Query latency dropped to 18ms immediately after index creation.",
+    "source": "manual",
+    "created_at": "2024-02-11"
+  },
+  {
+    "id": "DB-005",
+    "title": "Redis cache eviction causing DB thundering herd",
+    "description": "Redis instance ran out of memory and began evicting keys aggressively. Cache hit rate dropped from 92% to 11%. All traffic fell through to PostgreSQL simultaneously, causing CPU to spike to 100%.",
+    "severity": "P1",
+    "tags": ["database", "redis", "cache", "thundering-herd", "postgres"],
+    "resolution_notes": "Restarted the connection pool to shed load. Temporarily rate-limited API endpoints to reduce DB pressure. Increased Redis maxmemory from 2GB to 6GB. Warmed up cache by replaying last hour of read queries. Restored normal traffic gradually.",
+    "source": "manual",
+    "created_at": "2024-02-18"
+  },
+  {
+    "id": "DB-006",
+    "title": "Deadlock loop between two background workers",
+    "description": "Two background workers performing concurrent updates on the same rows entered a deadlock cycle. Both transactions were rolled back repeatedly. Queue processing halted for 22 minutes.",
+    "severity": "P2",
+    "tags": ["database", "postgres", "deadlock", "background-worker"],
+    "resolution_notes": "Identified deadlock via pg_locks and pg_stat_activity. Killed both blocked processes manually. Added advisory lock around the critical section in both workers. Redeployed workers and confirmed queue processing resumed.",
+    "source": "manual",
+    "created_at": "2024-03-01"
+  },
+  {
+    "id": "DB-007",
+    "title": "PostgreSQL autovacuum not running — table bloat",
+    "description": "Orders table grew to 3x its expected size due to dead tuple accumulation. Autovacuum had been disabled during a migration and never re-enabled. Query performance degraded significantly.",
+    "severity": "P3",
+    "tags": ["database", "postgres", "autovacuum", "bloat"],
+    "resolution_notes": "Re-enabled autovacuum on the orders table. Ran VACUUM ANALYZE manually to reclaim space immediately. Added monitoring alert for table bloat ratio exceeding 150%. Performance returned to baseline within 15 minutes.",
+    "source": "manual",
+    "created_at": "2024-03-08"
+  },
+  {
+    "id": "DB-008",
+    "title": "Connection pool exhausted — payment service unresponsive",
+    "description": "Payment service became unresponsive due to all database connections being held by stalled transactions. Health check endpoint started returning 503. Transaction timeout was not configured.",
+    "severity": "P1",
+    "tags": ["database", "postgres", "connection-pool", "payment", "timeout"],
+    "resolution_notes": "Restarted the connection pool to release all stale connections. Set statement_timeout to 30s and idle_in_transaction_session_timeout to 60s in postgres config. Restarted payment service. Added connection pool utilization to alerting dashboard.",
+    "source": "manual",
+    "created_at": "2024-03-15"
+  },
+  {
+    "id": "DB-009",
+    "title": "Read replica promoted incorrectly after failover",
+    "description": "Automated failover promoted the wrong replica — the one with the highest lag — as the new primary. Caused 4 minutes of data inconsistency before manual intervention.",
+    "severity": "P1",
+    "tags": ["database", "postgres", "replication", "failover", "high-availability"],
+    "resolution_notes": "Manually demoted the incorrect primary. Promoted the correct replica with lowest lag. Updated failover configuration to use replication lag as the primary selection criterion. Verified data consistency via checksums.",
+    "source": "manual",
+    "created_at": "2024-03-22"
+  },
+  {
+    "id": "DB-010",
+    "title": "Mongo index build blocking reads for 45 minutes",
+    "description": "A foreground index build was accidentally triggered on a 200M document collection in production. It held a write lock and blocked all reads for 45 minutes until manually terminated.",
+    "severity": "P2",
+    "tags": ["database", "mongodb", "index", "lock", "performance"],
+    "resolution_notes": "Terminated the index build operation using db.killOp(). Verified reads resumed. Scheduled index build using background:true flag during off-peak hours. Added runbook note to always use background index builds in production.",
+    "source": "manual",
+    "created_at": "2024-04-01"
+  },
+  {
+    "id": "DB-011",
+    "title": "Nightly backup job locking tables during business hours",
+    "description": "Backup cron job was misconfigured to run at 09:00 local time instead of 02:00 UTC. LOCK TABLE statements during backup caused writes to queue, leading to cascading timeouts.",
+    "severity": "P2",
+    "tags": ["database", "postgres", "backup", "lock", "cron"],
+    "resolution_notes": "Killed the backup process immediately. Fixed cron schedule to 02:00 UTC. Switched backup method to pg_dump with --no-locks flag using a replica as source. Confirmed no further locking issues.",
+    "source": "manual",
+    "created_at": "2024-04-09"
+  },
+  {
+    "id": "DB-012",
+    "title": "Redis sentinel failover triggered false positive",
+    "description": "Redis Sentinel incorrectly detected the primary as down due to a brief network hiccup (800ms packet loss). Initiated failover, promoted a replica, then the original primary came back — causing split-brain for 90 seconds.",
+    "severity": "P2",
+    "tags": ["database", "redis", "sentinel", "failover", "split-brain"],
+    "resolution_notes": "Manually resolved split-brain by designating the correct primary and issuing REPLICAOF command to the other node. Increased Sentinel down-after-milliseconds from 5000 to 15000 to prevent false positives on brief network blips.",
+    "source": "manual",
+    "created_at": "2024-04-17"
+  },
+  {
+    "id": "DB-013",
+    "title": "Long-running analytics query blocking OLTP traffic",
+    "description": "A data analyst ran an unoptimized analytics query directly on the production PostgreSQL primary. It held row-level locks for 18 minutes, causing timeouts across multiple services.",
+    "severity": "P3",
+    "tags": ["database", "postgres", "analytics", "lock", "query"],
+    "resolution_notes": "Terminated the analytics query using pg_terminate_backend(). Services recovered within 2 minutes. Revoked direct production DB access for analyst accounts. Set up a read-only analytics replica with query timeout of 60s.",
+    "source": "manual",
+    "created_at": "2024-04-25"
+  },
+  {
+    "id": "DB-014",
+    "title": "Connection pool exhausted — reporting service leak",
+    "description": "Reporting service was not returning connections to the pool after use due to a missing connection close in an exception handler. Pool drained over 6 hours during low traffic, unnoticed until morning peak.",
+    "severity": "P2",
+    "tags": ["database", "postgres", "connection-pool", "connection-leak", "reporting"],
+    "resolution_notes": "Restarted the connection pool and reporting service to immediately recover connections. Fixed the exception handler to always close connections in a finally block. Added pool utilization metric alert at 80% threshold.",
+    "source": "manual",
+    "created_at": "2024-05-06"
+  },
+  {
+    "id": "DB-015",
+    "title": "Unexpected schema migration dropped NOT NULL constraint",
+    "description": "An automated migration script removed a NOT NULL constraint on the users.email column. Downstream services began inserting null emails, causing silent data corruption for 3 hours before detected.",
+    "severity": "P1",
+    "tags": ["database", "postgres", "migration", "schema", "data-integrity"],
+    "resolution_notes": "Halted all writes to the users table immediately. Rolled back migration using pg_dump snapshot from before deployment. Re-applied NOT NULL constraint. Audited all rows inserted during the window and flagged nulls for manual review. Added schema diff check to CI pipeline.",
+    "source": "manual",
+    "created_at": "2024-05-14"
+  }
+]
