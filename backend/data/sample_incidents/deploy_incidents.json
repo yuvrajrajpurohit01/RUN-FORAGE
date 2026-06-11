@@ -1,0 +1,152 @@
+[
+  {
+    "id": "DEPLOY-001",
+    "title": "Kubernetes rollout stuck — pods in CrashLoopBackOff",
+    "description": "New deployment rolled out to production. 8 of 10 pods entered CrashLoopBackOff within 2 minutes. Service availability dropped to 20%. Rollout was not automatically halted.",
+    "severity": "P1",
+    "tags": ["deployment", "kubernetes", "crashloop", "pods", "rollout"],
+    "resolution_notes": "Immediately ran kubectl rollout undo to revert to previous deployment. Investigated crash logs — new image was missing an environment variable (DATABASE_URL). Added missing env var to deployment manifest. Re-deployed successfully after fix. Added readiness probe to catch this class of error earlier.",
+    "source": "manual",
+    "created_at": "2024-01-10"
+  },
+  {
+    "id": "DEPLOY-002",
+    "title": "Docker image pushed with wrong tag — stale code in production",
+    "description": "CI pipeline pushed image with tag 'latest' which was already cached on nodes from a build 3 days prior. Production ran stale code for 40 minutes before engineer noticed version mismatch in health endpoint.",
+    "severity": "P2",
+    "tags": ["deployment", "docker", "image-tag", "ci-cd", "versioning"],
+    "resolution_notes": "Forced re-pull of image by deleting cached image on all nodes and restarting pods. Updated CI pipeline to always tag images with git commit SHA in addition to latest. Added version endpoint check to post-deploy verification script.",
+    "source": "manual",
+    "created_at": "2024-01-19"
+  },
+  {
+    "id": "DEPLOY-003",
+    "title": "Blue-green deployment failed to switch traffic",
+    "description": "Green environment was deployed and passed health checks, but load balancer target group was not updated. 100% of traffic continued to blue environment. Green sat idle for 20 minutes before someone checked.",
+    "severity": "P3",
+    "tags": ["deployment", "blue-green", "load-balancer", "traffic", "aws"],
+    "resolution_notes": "Manually updated ALB target group to point to green environment. Traffic switched successfully. Added automated target group update step to deployment pipeline. Added smoke test that verifies deployed git SHA matches what the load balancer is serving.",
+    "source": "manual",
+    "created_at": "2024-01-27"
+  },
+  {
+    "id": "DEPLOY-004",
+    "title": "Memory leak in new release caused OOMKilled pods",
+    "description": "v2.4.1 introduced a memory leak in the request handler. Pods memory usage grew from 200MB to 1.2GB over 90 minutes until Kubernetes OOMKilled them. Caused rolling restarts across all pods simultaneously.",
+    "severity": "P1",
+    "tags": ["deployment", "kubernetes", "oom", "memory-leak", "pods"],
+    "resolution_notes": "Ran kubectl rollout undo to revert to v2.4.0. Memory stabilized within 10 minutes. Profiled the new release locally to identify the leak — unclosed HTTP client sessions in the new payment integration module. Fixed and released v2.4.2 with the patch.",
+    "source": "manual",
+    "created_at": "2024-02-05"
+  },
+  {
+    "id": "DEPLOY-005",
+    "title": "Helm chart values overwritten during upgrade",
+    "description": "Helm upgrade command was run without --reuse-values flag. Default chart values silently replaced custom production overrides. Resource limits were reset to defaults, causing CPU throttling across the fleet.",
+    "severity": "P2",
+    "tags": ["deployment", "helm", "kubernetes", "configuration", "resource-limits"],
+    "resolution_notes": "Re-ran helm upgrade with --reuse-values and correct override file. Pods restarted with correct resource limits. Added --reuse-values as a mandatory flag in the deployment runbook. Stored production values in version-controlled values-prod.yaml file.",
+    "source": "manual",
+    "created_at": "2024-02-14"
+  },
+  {
+    "id": "DEPLOY-006",
+    "title": "Deployment caused 502 errors — readiness probe misconfigured",
+    "description": "New pods came up and passed liveness probe but failed readiness probe due to wrong health check path (/healthz instead of /health). Kubernetes never added them to the service endpoint — all traffic hit remaining old pods, which became overloaded.",
+    "severity": "P2",
+    "tags": ["deployment", "kubernetes", "readiness-probe", "health-check", "502"],
+    "resolution_notes": "Corrected readiness probe path in deployment manifest. Triggered rolling restart. New pods joined service endpoints within 2 minutes. 502 errors cleared. Added probe path to integration test suite to catch mismatches before production.",
+    "source": "manual",
+    "created_at": "2024-02-22"
+  },
+  {
+    "id": "DEPLOY-007",
+    "title": "Config map update not picked up by running pods",
+    "description": "Updated a ConfigMap with new feature flags. Assumed running pods would pick up changes automatically. They did not — pods must be restarted to reload ConfigMaps that are not mounted as volumes with auto-reload.",
+    "severity": "P3",
+    "tags": ["deployment", "kubernetes", "configmap", "configuration", "feature-flags"],
+    "resolution_notes": "Performed rolling restart with kubectl rollout restart. Pods picked up new ConfigMap values. Documented that ConfigMap changes require pod restart unless using a config watcher sidecar. Added note to deployment checklist.",
+    "source": "manual",
+    "created_at": "2024-03-02"
+  },
+  {
+    "id": "DEPLOY-008",
+    "title": "Canary deployment receiving 100% traffic due to misconfigured weights",
+    "description": "Istio VirtualService weight was set incorrectly — canary received 100% of traffic instead of intended 5%. New unvalidated code served to all users for 12 minutes before detected.",
+    "severity": "P1",
+    "tags": ["deployment", "canary", "istio", "traffic-split", "kubernetes"],
+    "resolution_notes": "Updated VirtualService weights to 0% canary, 100% stable immediately. Verified traffic split via Kiali dashboard. Investigated why canary received full traffic — weight values were swapped (100 and 0 instead of 5 and 95). Added weight validation check to deployment script.",
+    "source": "manual",
+    "created_at": "2024-03-10"
+  },
+  {
+    "id": "DEPLOY-009",
+    "title": "ECS service failed to start — secrets manager permissions missing",
+    "description": "New ECS task definition referenced a Secrets Manager secret for the first time. Task failed to start because the task execution role lacked secretsmanager:GetSecretValue permission. Service was down for 18 minutes.",
+    "severity": "P2",
+    "tags": ["deployment", "aws", "ecs", "iam", "secrets-manager"],
+    "resolution_notes": "Added secretsmanager:GetSecretValue permission for the specific secret ARN to the ECS task execution role. Redeployed the service. Tasks started successfully. Added IAM permission check to pre-deploy validation step in CI.",
+    "source": "manual",
+    "created_at": "2024-03-18"
+  },
+  {
+    "id": "DEPLOY-010",
+    "title": "Database migration ran before old pods were drained",
+    "description": "Deployment pipeline ran DB migration (dropping a column) before draining old pods. Old pods, still handling traffic, crashed when they tried to read the now-deleted column. 6 minutes of errors before rollout completed.",
+    "severity": "P1",
+    "tags": ["deployment", "database", "migration", "zero-downtime", "rollout"],
+    "resolution_notes": "Ran kubectl rollout undo to restore old pods. Restored the dropped column from backup. Rewrote the migration as a three-phase zero-downtime migration: (1) add new column, (2) deploy new code reading new column, (3) drop old column in a separate release.",
+    "source": "manual",
+    "created_at": "2024-03-26"
+  },
+  {
+    "id": "DEPLOY-011",
+    "title": "Pod disruption budget violated — all pods restarted simultaneously",
+    "description": "Node maintenance drained two nodes at the same time. PodDisruptionBudget was not configured. All pods from a 2-replica deployment were evicted at once, causing full service outage for 3 minutes.",
+    "severity": "P2",
+    "tags": ["deployment", "kubernetes", "pdb", "node-drain", "availability"],
+    "resolution_notes": "Manually rescheduled pods on available nodes. Configured PodDisruptionBudget with minAvailable: 1 for all critical services. Updated node maintenance procedure to drain one node at a time.",
+    "source": "manual",
+    "created_at": "2024-04-04"
+  },
+  {
+    "id": "DEPLOY-012",
+    "title": "Image pull failed in production — ECR credentials expired",
+    "description": "ECR authentication token expired on production nodes. New pods could not pull images — ImagePullBackOff on all new deployments. Affected all deploys for a 2-hour window.",
+    "severity": "P1",
+    "tags": ["deployment", "docker", "ecr", "aws", "credentials", "kubernetes"],
+    "resolution_notes": "Ran aws ecr get-login-password and updated the Kubernetes image pull secret. Restarted affected pods. Implemented automatic ECR credential refresh using a CronJob that rotates the pull secret every 10 hours.",
+    "source": "manual",
+    "created_at": "2024-04-12"
+  },
+  {
+    "id": "DEPLOY-013",
+    "title": "Rollback failed — previous image tag no longer in registry",
+    "description": "Attempted to roll back a bad deployment. Previous image tag had been deleted from ECR as part of a cleanup job that retained only last 3 tags. Rollback stuck at ImagePullBackOff.",
+    "severity": "P2",
+    "tags": ["deployment", "docker", "ecr", "rollback", "image-retention"],
+    "resolution_notes": "Rebuilt previous version from git tag and pushed to ECR manually. Deployed the rebuilt image. Updated ECR lifecycle policy to retain last 10 tags minimum. Added protection tag (keep-for-rollback) to last known good image after every successful deploy.",
+    "source": "manual",
+    "created_at": "2024-04-20"
+  },
+  {
+    "id": "DEPLOY-014",
+    "title": "Startup probe missing — traffic sent before app was ready",
+    "description": "Service required 45 seconds to warm up caches on startup. No startup probe was configured. Kubernetes marked pods as ready after liveness probe passed at 5 seconds. Users received empty or error responses during warmup period.",
+    "severity": "P3",
+    "tags": ["deployment", "kubernetes", "startup-probe", "warmup", "readiness"],
+    "resolution_notes": "Added startupProbe with failureThreshold: 30 and periodSeconds: 5 (150 second window). Pods now traffic is only sent after full warmup. Verified with load test that first request latency was nominal post-fix.",
+    "source": "manual",
+    "created_at": "2024-04-28"
+  },
+  {
+    "id": "DEPLOY-015",
+    "title": "Terraform apply destroyed production RDS in staging run",
+    "description": "Engineer ran terraform apply targeting the wrong workspace — production instead of staging. Terraform destroy plan included the production RDS instance. Apply was caught mid-run and interrupted, but the RDS instance was already being deleted.",
+    "severity": "P1",
+    "tags": ["deployment", "terraform", "aws", "rds", "iac", "human-error"],
+    "resolution_notes": "Immediately cancelled terraform apply. Restored RDS from automated snapshot (15 minute old snapshot). Verified data integrity. Implemented Terraform workspace confirmation prompt in CI. Added prevent_destroy lifecycle rule to all RDS and critical resources. Required two-engineer approval for production terraform applies.",
+    "source": "manual",
+    "created_at": "2024-05-08"
+  }
+]
