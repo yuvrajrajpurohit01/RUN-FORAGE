@@ -18,10 +18,10 @@ import json
 import logging
 from datetime import datetime
 
-# Run from backend/ directory — bare imports work fine
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from ingestion.loader import load_all_incidents
+from ingestion.schema import Incident
 from embeddings.embedder import Embedder
 from embeddings.faiss_store import FaissStore
 from embeddings.clusterer import Clusterer
@@ -31,10 +31,10 @@ from runbooks.generator import generate_runbook
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 log = logging.getLogger(__name__)
 
-BASE_DIR     = os.path.dirname(os.path.dirname(__file__))  # backend/
-DATA_DIR     = os.path.join(BASE_DIR, "data", "sample_incidents")
-FAISS_DIR    = os.path.join(BASE_DIR, "data", "faiss_index")
-RUNBOOKS_DIR = os.path.join(BASE_DIR, "data", "generated_runbooks")
+BASE_DIR         = os.path.dirname(os.path.dirname(__file__))
+DATA_DIR         = os.path.join(BASE_DIR, "data", "sample_incidents")
+FAISS_DIR        = os.path.join(BASE_DIR, "data", "faiss_index")
+RUNBOOKS_DIR     = os.path.join(BASE_DIR, "data", "generated_runbooks")
 CLUSTER_MAP_PATH = os.path.join(RUNBOOKS_DIR, "cluster_map.json")
 
 
@@ -51,13 +51,13 @@ def run_pipeline(save_to_mongo: bool = False) -> list:
     # STEP 1 — Load incidents
     # ------------------------------------------------------------------
     log.info("Step 1/7 — Loading incidents from %s", DATA_DIR)
-    incidents = load_all_incidents(DATA_DIR)
+    incidents = load_all_incidents(DATA_DIR)   # list[Incident] (Pydantic objects)
 
     if not incidents:
         log.error("No incidents found in %s", DATA_DIR)
         return []
 
-    # Convert Pydantic Incident objects → dicts for downstream use
+    # Convert to dicts for embedding and clustering (sentence-transformers needs strings)
     incident_dicts = [inc.model_dump() for inc in incidents]
     log.info("Loaded %d incidents", len(incident_dicts))
 
@@ -93,33 +93,33 @@ def run_pipeline(save_to_mongo: bool = False) -> list:
     clusterer = Clusterer(eps=0.9, min_samples=2)
     labels = clusterer.fit(embeddings)
 
-    # Group incidents by cluster label (skip noise = -1)
-    clusters: dict[int, list[dict]] = {}
+    # Group incident DICTS by cluster label (skip noise = -1)
+    clustered_dicts: dict[int, list[dict]] = {}
     for idx, label in enumerate(labels):
         if label == -1:
             continue
-        clusters.setdefault(int(label), []).append(incident_dicts[idx])
+        clustered_dicts.setdefault(int(label), []).append(incident_dicts[idx])
 
-    log.info("Found %d clusters (noise excluded)", len(clusters))
+    log.info("Found %d clusters (noise excluded)", len(clustered_dicts))
 
-    if not clusters:
+    if not clustered_dicts:
         log.warning("DBSCAN found no clusters. Try lowering eps in clusterer.py.")
         return []
 
     # ------------------------------------------------------------------
     # STEP 5 — Write cluster_map.json
-    # Maps FAISS vector position → cluster_id string
+    # Maps FAISS vector position → cluster_id string ("0", "1", ...)
     # retriever.py loads this to translate FAISS results back to cluster IDs
     # ------------------------------------------------------------------
     log.info("Step 5/7 — Writing cluster_map.json")
     os.makedirs(RUNBOOKS_DIR, exist_ok=True)
 
-    # For each FAISS position, find which cluster that incident belongs to
-    label_list = list(labels)
     cluster_map = {}
-    for faiss_pos, label in enumerate(label_list):
+    for faiss_pos, label in enumerate(labels):
         if label != -1:
-            cluster_map[str(faiss_pos)] = f"cluster_{label}"
+            # BUG FIX: store bare cluster ID ("0", "1") — no "cluster_" prefix here.
+            # The prefix is added at display/file-naming time only, not in the map.
+            cluster_map[str(faiss_pos)] = str(int(label))
 
     with open(CLUSTER_MAP_PATH, "w") as f:
         json.dump(cluster_map, f, indent=2)
@@ -128,12 +128,12 @@ def run_pipeline(save_to_mongo: bool = False) -> list:
     # ------------------------------------------------------------------
     # STEP 6+7 — Per cluster: extract → generate → save
     # ------------------------------------------------------------------
-    for cluster_id, cluster_incidents in clusters.items():
-        log.info("Processing cluster %d — %d incidents", cluster_id, len(cluster_incidents))
+    for cluster_id, cluster_incident_dicts in clustered_dicts.items():
+        log.info("Processing cluster %d — %d incidents", cluster_id, len(cluster_incident_dicts))
 
-        # Extract consensus steps via OpenAI
+        # Extract consensus steps via LLM (dicts are fine here)
         try:
-            raw_steps = extract_steps(cluster_incidents)
+            raw_steps = extract_steps(cluster_incident_dicts)
         except Exception as e:
             log.error("Extraction failed for cluster %d: %s", cluster_id, e)
             continue
@@ -142,28 +142,37 @@ def run_pipeline(save_to_mongo: bool = False) -> list:
             log.warning("No steps extracted for cluster %d, skipping", cluster_id)
             continue
 
-        # Build llm_extraction dict that generator.py expects
         llm_extraction = {
             "steps": raw_steps,
-            "total_incidents": len(cluster_incidents),
+            "total_incidents": len(cluster_incident_dicts),
         }
 
-        # Assemble + save runbook (generator handles scoring internally)
+        # BUG FIX 1: pass only THIS cluster's incidents, not all 45.
+        # generator._build_title(), _majority_severity(), _union_tags() all
+        # derive metadata from whatever incidents list you pass in.
+        # Passing the full list caused every runbook to show the same
+        # dominant tags across all categories ("database / auth").
+        #
+        # BUG FIX 2: pass bare str(cluster_id) — no "cluster_" prefix.
+        # The old code passed f"cluster_{cluster_id}" which then got stored
+        # as cluster_id="cluster_0", and any code printing f"cluster_{rb.cluster_id}"
+        # produced "cluster_cluster_0".
+        cluster_incidents_pydantic = [Incident(**d) for d in cluster_incident_dicts]
+
         try:
             runbook = generate_runbook(
-                cluster_id=f"cluster_{cluster_id}",
-                incidents=incidents,   # Pydantic Incident objects
+                cluster_id=str(cluster_id),             # "0", "1", "2" — clean
+                incidents=cluster_incidents_pydantic,   # only THIS cluster's incidents
                 llm_extraction=llm_extraction,
             )
         except Exception as e:
             log.error("Runbook generation failed for cluster %d: %s", cluster_id, e)
             continue
 
-        # Also save as cluster_N.json so responder.py can load by cluster_id
+        # Save a copy as cluster_<id>.json so responder.py can load by cluster_id
         cluster_file = os.path.join(RUNBOOKS_DIR, f"cluster_{cluster_id}.json")
-        import json as _json
         with open(cluster_file, "w") as f:
-            _json.dump(runbook.model_dump(), f, indent=2)
+            json.dump(runbook.model_dump(), f, indent=2)
         log.info("Saved runbook → %s", cluster_file)
 
         if save_to_mongo:
@@ -191,4 +200,5 @@ if __name__ == "__main__":
     results = run_pipeline(save_to_mongo=False)
     print(f"\n✅ Done. {len(results)} runbooks generated.\n")
     for rb in results:
+        # cluster_id is now "0", "1" etc — prefix added here for display only
         print(f"  • [cluster_{rb.cluster_id}] {rb.title}  ({rb.incident_count} incidents, {len(rb.steps)} steps)")
