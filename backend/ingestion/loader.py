@@ -18,7 +18,7 @@ from typing import Union
 
 from pydantic import ValidationError
 
-from backend.ingestion.schema import Incident
+from ingestion.schema import Incident
 
 
 def load_incidents_from_file(filepath: Union[str, Path]) -> list[Incident]:
