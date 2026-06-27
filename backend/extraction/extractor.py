@@ -9,7 +9,7 @@
 import json
 import logging
 from openai import OpenAI
-
+import os
 from extraction.prompts import SYSTEM_PROMPT, build_extraction_prompt
 
 logger = logging.getLogger(__name__)
@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 def extract_steps_from_cluster(
     incidents: list[dict],
     client: OpenAI,
-    model: str = "gpt-4o-mini",
+    model: str = "llama-3.1-8b-instant",
 ) -> dict:
     """
     Takes a cluster of similar incidents, sends them to GPT-4o-mini,
@@ -117,3 +117,20 @@ def _parse_json_response(raw_text: str) -> dict:
     except json.JSONDecodeError as e:
         logger.error(f"Failed to parse LLM output as JSON.\nRaw:\n{raw_text}")
         raise ValueError(f"LLM returned invalid JSON: {e}") from e
+
+# ---------------------------------------------------------------------------
+# Alias used by run_pipeline.py
+# run_pipeline calls extract_steps(incidents) without passing a client,
+# so we create the client here using the env var automatically.
+# ---------------------------------------------------------------------------
+def extract_steps(incidents: list[dict], model: str = "llama-3.1-8b-instant") -> list[dict]:
+    """
+    Convenience wrapper around extract_steps_from_cluster.
+    Creates an OpenAI client from OPENAI_API_KEY env var and calls the main function.
+
+    Returns the raw list of step dicts (not the full response dict).
+    """
+    client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"),
+            base_url=os.getenv("OPENAI_BASE_URL", "https://api.groq.com/openai/v1"))  # reads OPENAI_API_KEY from environment
+    result = extract_steps_from_cluster(incidents, client=client, model=model)
+    return result.get("steps", [])
