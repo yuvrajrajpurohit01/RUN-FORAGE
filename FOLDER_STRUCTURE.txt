@@ -98,7 +98,14 @@ runforge/
 
 
 
-
+✅ Sample Data (JSON files)
+✅ Ingestion Layer  →  List[Incident]
+✅ Embeddings Layer →  vectors + FAISS index + DBSCAN clusters
+✅ Extraction Layer →  OpenAI API → consensus steps per cluster
+✅ Runbook Layer    →  confidence scoring + runbook assembly
+⬜ RAG Layer        →  new incident → FAISS search → adapted runbook
+⬜ API Layer        →  FastAPI routes
+⬜ Frontend         →  Streamlit
 
 
 
