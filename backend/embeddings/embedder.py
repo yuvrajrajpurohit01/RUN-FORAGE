@@ -96,3 +96,16 @@ class Embedder:
         tags        = " ".join(incident.get("tags", []))
 
         return f"{title}. {description}. Resolution: {resolution}. Tags: {tags}"
+
+    def encode(self, text_or_texts) -> np.ndarray:
+        """
+        Unified encode() alias called by retriever.py and run_pipeline.py.
+        Accepts a single string → returns (384,) vector.
+        Accepts a list of strings → returns (N, 384) matrix.
+        """
+        if isinstance(text_or_texts, list):
+            vectors = self.model.encode(
+                text_or_texts, batch_size=32, convert_to_numpy=True
+            ).astype(np.float32)
+            return vectors
+        return self.embed_text(text_or_texts)
