@@ -12,7 +12,7 @@ This is the final step of the RAG pipeline — what the Streamlit UI displays.
 import os
 import json
 from openai import OpenAI
-from backend.runbooks.models import Runbook  # your Pydantic model
+from runbooks.models import Runbook  # your Pydantic model
 
 # Where all generated runbooks live (one JSON file per cluster)
 RUNBOOKS_DIR = os.path.join(
@@ -106,7 +106,8 @@ class Responder:
 
     def __init__(self):
         # OpenAI client — reads OPENAI_API_KEY from environment automatically
-        self.client = OpenAI()
+        self.client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"),
+            base_url=os.getenv("OPENAI_BASE_URL", "https://api.groq.com/openai/v1"))
 
     def _load_runbook(self, cluster_id: str) -> dict:
         """
