@@ -1,17 +1,16 @@
 # backend/pipeline/run_pipeline.py
 #
 # End-to-end pipeline orchestrator for RunForge.
-# Call run_pipeline() to go from raw JSON incident files
-# all the way to saved runbooks on disk (and MongoDB if configured).
+# Run with:  python -m pipeline.run_pipeline   (from backend/ directory)
 #
-# Order of operations:
-#   1. Load all incidents from JSON files in backend/data/sample_incidents/
-#   2. Embed each incident using sentence-transformers
-#   3. Build a FAISS index from those embeddings
-#   4. Cluster the embeddings with DBSCAN
-#   5. For each cluster → call OpenAI to extract consensus steps
-#   6. Score each step by confidence (appeared_in / total_incidents)
-#   7. Assemble a Runbook object and save it to disk + MongoDB
+# Steps:
+#   1. Load incidents from JSON files
+#   2. Embed each incident (sentence-transformers)
+#   3. Build + save FAISS index
+#   4. Write cluster_map.json (FAISS position → cluster_id) for RAG layer
+#   5. Cluster embeddings with DBSCAN
+#   6. For each cluster → call OpenAI to extract consensus steps
+#   7. Score + assemble Runbook → save to disk
 
 import os
 import sys
@@ -19,44 +18,34 @@ import json
 import logging
 from datetime import datetime
 
-# ---------------------------------------------------------------------------
-# Make sure Python can find backend/ modules when this script is run directly
-# ---------------------------------------------------------------------------
-sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
+# Run from backend/ directory — bare imports work fine
+sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
-from ingestion.loader import load_all_incidents          # step 1
-from embeddings.embedder import Embedder                 # step 2
-from embeddings.faiss_store import FAISSStore            # step 3
-from embeddings.clusterer import cluster_embeddings      # step 4
-from extraction.extractor import extract_steps           # step 5
-from runbooks.scorer import score_steps                  # step 6
-from runbooks.generator import generate_runbook, save_runbook  # step 7
+from ingestion.loader import load_all_incidents
+from embeddings.embedder import Embedder
+from embeddings.faiss_store import FaissStore
+from embeddings.clusterer import Clusterer
+from extraction.extractor import extract_steps
+from runbooks.generator import generate_runbook
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 log = logging.getLogger(__name__)
 
-# ---------------------------------------------------------------------------
-# Paths
-# ---------------------------------------------------------------------------
-DATA_DIR      = os.path.join(os.path.dirname(__file__), "..", "data", "sample_incidents")
-FAISS_DIR     = os.path.join(os.path.dirname(__file__), "..", "data", "faiss_index")
-RUNBOOKS_DIR  = os.path.join(os.path.dirname(__file__), "..", "data", "generated_runbooks")
+BASE_DIR     = os.path.dirname(os.path.dirname(__file__))  # backend/
+DATA_DIR     = os.path.join(BASE_DIR, "data", "sample_incidents")
+FAISS_DIR    = os.path.join(BASE_DIR, "data", "faiss_index")
+RUNBOOKS_DIR = os.path.join(BASE_DIR, "data", "generated_runbooks")
+CLUSTER_MAP_PATH = os.path.join(RUNBOOKS_DIR, "cluster_map.json")
 
 
-def run_pipeline(save_to_mongo: bool = False) -> list[dict]:
+def run_pipeline(save_to_mongo: bool = False) -> list:
     """
     Execute the full RunForge pipeline.
 
-    Args:
-        save_to_mongo: If True, also persist runbooks to MongoDB.
-                       Set False by default so the pipeline works
-                       without a live MongoDB connection.
-
     Returns:
-        List of runbook dicts that were generated.
+        List of Runbook objects generated.
     """
-
-    generated = []   # we'll collect finished runbooks here
+    generated = []
 
     # ------------------------------------------------------------------
     # STEP 1 — Load incidents
@@ -65,106 +54,120 @@ def run_pipeline(save_to_mongo: bool = False) -> list[dict]:
     incidents = load_all_incidents(DATA_DIR)
 
     if not incidents:
-        log.error("No incidents found. Add JSON files to %s", DATA_DIR)
+        log.error("No incidents found in %s", DATA_DIR)
         return []
 
-    log.info("Loaded %d incidents total", len(incidents))
+    # Convert Pydantic Incident objects → dicts for downstream use
+    incident_dicts = [inc.model_dump() for inc in incidents]
+    log.info("Loaded %d incidents", len(incident_dicts))
 
     # ------------------------------------------------------------------
-    # STEP 2 — Embed every incident
-    # Each incident becomes a 384-dim float32 vector.
-    # We embed   title + description + resolution_notes   concatenated,
-    # giving the model the full context of each incident.
+    # STEP 2 — Embed
     # ------------------------------------------------------------------
     log.info("Step 2/7 — Embedding incidents")
-    embedder = Embedder()   # loads all-MiniLM-L6-v2 once
+    embedder = Embedder()
 
     texts = [
         f"{inc['title']} {inc['description']} {inc['resolution_notes']}"
-        for inc in incidents
+        for inc in incident_dicts
     ]
-    embeddings = embedder.encode(texts)   # shape: (n_incidents, 384)
+    embeddings = embedder.encode(texts)   # shape: (N, 384)
     log.info("Embeddings shape: %s", embeddings.shape)
 
     # ------------------------------------------------------------------
     # STEP 3 — Build + save FAISS index
-    # We save the index so the RAG layer can load it later without
-    # re-embedding everything.
     # ------------------------------------------------------------------
     log.info("Step 3/7 — Building FAISS index")
     os.makedirs(FAISS_DIR, exist_ok=True)
 
-    store = FAISSStore(dim=embeddings.shape[1])
-    store.add(embeddings)
-    store.save(FAISS_DIR)
+    incident_ids = [inc["id"] for inc in incident_dicts]
+    store = FaissStore(index_dir=FAISS_DIR)
+    store.build(embeddings, incident_ids)
+    store.save()
     log.info("FAISS index saved to %s", FAISS_DIR)
 
     # ------------------------------------------------------------------
     # STEP 4 — Cluster with DBSCAN
-    # cluster_embeddings() returns a list of integer labels,
-    # one per incident.  Label -1 means "noise" (no cluster).
     # ------------------------------------------------------------------
     log.info("Step 4/7 — Clustering with DBSCAN")
-    labels = cluster_embeddings(embeddings)
+    clusterer = Clusterer(eps=0.9, min_samples=2)
+    labels = clusterer.fit(embeddings)
 
-    # Group incidents by cluster label
+    # Group incidents by cluster label (skip noise = -1)
     clusters: dict[int, list[dict]] = {}
     for idx, label in enumerate(labels):
         if label == -1:
-            continue   # skip noise points
-        clusters.setdefault(label, []).append(incidents[idx])
+            continue
+        clusters.setdefault(int(label), []).append(incident_dicts[idx])
 
-    log.info("Found %d clusters (noise points excluded)", len(clusters))
+    log.info("Found %d clusters (noise excluded)", len(clusters))
 
     if not clusters:
-        log.warning(
-            "DBSCAN found no clusters. "
-            "Try lowering eps in clusterer.py or adding more incidents."
-        )
+        log.warning("DBSCAN found no clusters. Try lowering eps in clusterer.py.")
         return []
 
     # ------------------------------------------------------------------
-    # STEP 5 → 6 → 7 — Per-cluster: extract → score → generate → save
+    # STEP 5 — Write cluster_map.json
+    # Maps FAISS vector position → cluster_id string
+    # retriever.py loads this to translate FAISS results back to cluster IDs
+    # ------------------------------------------------------------------
+    log.info("Step 5/7 — Writing cluster_map.json")
+    os.makedirs(RUNBOOKS_DIR, exist_ok=True)
+
+    # For each FAISS position, find which cluster that incident belongs to
+    label_list = list(labels)
+    cluster_map = {}
+    for faiss_pos, label in enumerate(label_list):
+        if label != -1:
+            cluster_map[str(faiss_pos)] = f"cluster_{label}"
+
+    with open(CLUSTER_MAP_PATH, "w") as f:
+        json.dump(cluster_map, f, indent=2)
+    log.info("cluster_map.json written → %s", CLUSTER_MAP_PATH)
+
+    # ------------------------------------------------------------------
+    # STEP 6+7 — Per cluster: extract → generate → save
     # ------------------------------------------------------------------
     for cluster_id, cluster_incidents in clusters.items():
-        log.info(
-            "Processing cluster %d — %d incidents",
-            cluster_id, len(cluster_incidents)
-        )
+        log.info("Processing cluster %d — %d incidents", cluster_id, len(cluster_incidents))
 
-        # STEP 5 — Call OpenAI to extract consensus resolution steps
+        # Extract consensus steps via OpenAI
         try:
             raw_steps = extract_steps(cluster_incidents)
-            # raw_steps is a list of dicts:
-            # [{"order": 1, "action": "...", "appeared_in": 7}, ...]
         except Exception as e:
             log.error("Extraction failed for cluster %d: %s", cluster_id, e)
-            continue   # don't let one bad cluster kill the whole pipeline
+            continue
 
         if not raw_steps:
             log.warning("No steps extracted for cluster %d, skipping", cluster_id)
             continue
 
-        # STEP 6 — Score each step
-        # confidence = appeared_in / total_incidents  (clamped 0.0–1.0)
-        total = len(cluster_incidents)
-        scored_steps = score_steps(raw_steps, total_incidents=total)
+        # Build llm_extraction dict that generator.py expects
+        llm_extraction = {
+            "steps": raw_steps,
+            "total_incidents": len(cluster_incidents),
+        }
 
-        # STEP 7 — Assemble Runbook object
-        runbook = generate_runbook(
-            cluster_id=str(cluster_id),
-            incidents=cluster_incidents,
-            scored_steps=scored_steps,
-        )
+        # Assemble + save runbook (generator handles scoring internally)
+        try:
+            runbook = generate_runbook(
+                cluster_id=f"cluster_{cluster_id}",
+                incidents=incidents,   # Pydantic Incident objects
+                llm_extraction=llm_extraction,
+            )
+        except Exception as e:
+            log.error("Runbook generation failed for cluster %d: %s", cluster_id, e)
+            continue
 
-        # Save to disk as JSON
-        os.makedirs(RUNBOOKS_DIR, exist_ok=True)
-        save_runbook(runbook, output_dir=RUNBOOKS_DIR)
-        log.info("Runbook saved: %s", runbook["id"])
+        # Also save as cluster_N.json so responder.py can load by cluster_id
+        cluster_file = os.path.join(RUNBOOKS_DIR, f"cluster_{cluster_id}.json")
+        import json as _json
+        with open(cluster_file, "w") as f:
+            _json.dump(runbook.model_dump(), f, indent=2)
+        log.info("Saved runbook → %s", cluster_file)
 
-        # Optionally persist to MongoDB
         if save_to_mongo:
-            _save_to_mongo(runbook)
+            _save_to_mongo(runbook.model_dump())
 
         generated.append(runbook)
 
@@ -172,36 +175,20 @@ def run_pipeline(save_to_mongo: bool = False) -> list[dict]:
     return generated
 
 
-# ---------------------------------------------------------------------------
-# Optional MongoDB save — only called when save_to_mongo=True
-# ---------------------------------------------------------------------------
 def _save_to_mongo(runbook: dict) -> None:
-    """
-    Upsert a runbook into MongoDB.
-    Requires MONGO_URI in environment (set in backend/.env).
-    Fails silently with a log warning so the pipeline doesn't crash
-    if Mongo isn't running.
-    """
     try:
         from pymongo import MongoClient
         uri = os.getenv("MONGO_URI", "mongodb://localhost:27017")
         client = MongoClient(uri, serverSelectionTimeoutMS=3000)
         db = client["runforge"]
-        db["runbooks"].update_one(
-            {"id": runbook["id"]},
-            {"$set": runbook},
-            upsert=True,
-        )
+        db["runbooks"].update_one({"id": runbook["id"]}, {"$set": runbook}, upsert=True)
         log.info("Runbook upserted to MongoDB: %s", runbook["id"])
     except Exception as e:
         log.warning("MongoDB save failed (skipping): %s", e)
 
 
-# ---------------------------------------------------------------------------
-# Run directly:  python backend/pipeline/run_pipeline.py
-# ---------------------------------------------------------------------------
 if __name__ == "__main__":
     results = run_pipeline(save_to_mongo=False)
     print(f"\n✅ Done. {len(results)} runbooks generated.\n")
     for rb in results:
-        print(f"  • [{rb['cluster_id']}] {rb['title']}  ({rb['incident_count']} incidents, {len(rb['steps'])} steps)")
+        print(f"  • [cluster_{rb.cluster_id}] {rb.title}  ({rb.incident_count} incidents, {len(rb.steps)} steps)")
