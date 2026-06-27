@@ -22,7 +22,7 @@ from sklearn.preprocessing import normalize
 
 
 class Clusterer:
-    def __init__(self, eps: float = 0.5, min_samples: int = 2):
+    def __init__(self, eps: float = 0.9, min_samples: int = 2):
         """
         Args:
             eps:         The maximum distance between two vectors for them
