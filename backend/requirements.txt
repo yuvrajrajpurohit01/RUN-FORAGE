@@ -1,0 +1,30 @@
+# RunForge — backend dependencies
+# Install with: pip install -r requirements.txt
+
+# API
+fastapi==0.115.0
+uvicorn==0.32.0
+
+# Data validation
+pydantic==2.9.2
+
+# LLM
+openai==1.57.0
+
+# Embeddings + ML
+sentence-transformers==3.3.1
+faiss-cpu==1.13.1
+scikit-learn==1.5.2
+numpy==1.26.4
+
+# Database
+pymongo==4.10.1
+
+# Config
+python-dotenv==1.0.1
+
+# HTTP
+requests==2.32.3
+
+# Frontend
+streamlit==1.40.1
