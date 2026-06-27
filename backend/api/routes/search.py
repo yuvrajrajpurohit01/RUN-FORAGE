@@ -4,25 +4,20 @@ backend/api/routes/search.py
 POST /api/search
   — The main RAG endpoint. This is what Streamlit's Search page calls.
   — Takes a raw incident description (free text)
-  — Embeds it, searches FAISS for the nearest runbook cluster
-  — Fetches the matching runbook from disk
+  — Uses Retriever to embed + FAISS search + cluster_map lookup
+  — Loads the matching runbook from disk
   — Passes it to the LLM responder which adapts it to the new incident
   — Returns the adapted runbook steps with confidence scores
 
 Flow:
-  incident text → Embedder → query vector
-                           → FaissStore.search() → cluster_id
-                           → load runbook JSON
-                           → Responder.adapt() → refined steps
-                           → return to Streamlit
+  incident text → Retriever.find_cluster() → cluster_id
+               → load runbook JSON (cluster_<id>.json)
+               → Responder.adapt_runbook() → refined steps
+               → return to Streamlit
 """
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel
-
-from backend.api.dependencies import get_embedder, get_faiss_store
-from backend.embeddings.embedder import Embedder
-from backend.embeddings.faiss_store import FaissStore
 
 router = APIRouter()
 
@@ -30,8 +25,8 @@ router = APIRouter()
 # ── request / response models ─────────────────────────────────────────────────
 
 class SearchRequest(BaseModel):
-    incident_text: str              # free-text description of the new incident
-    top_k: int = 1                  # how many nearest neighbors to retrieve
+    incident_text: str       # free-text description of the new incident
+    top_k: int = 1           # how many nearest neighbors to retrieve
 
 
 class AdaptedStep(BaseModel):
@@ -44,9 +39,9 @@ class SearchResponse(BaseModel):
     runbook_id: str
     runbook_title: str
     matched_cluster: str
-    incident_count: int             # how many incidents trained this runbook
+    incident_count: int      # how many incidents trained this runbook
     steps: list[AdaptedStep]
-    adapted: bool                   # True if LLM adapted the steps, False if raw
+    adapted: bool            # True if LLM adapted steps, False if raw fallback
 
 
 # ── route ─────────────────────────────────────────────────────────────────────
@@ -57,14 +52,10 @@ class SearchResponse(BaseModel):
     summary="RAG search — paste incident, get runbook",
     description=(
         "Embed the incident text, find the nearest runbook cluster via FAISS, "
-        "then adapt the runbook to the specific incident using GPT-4o-mini."
+        "then adapt the runbook to the specific incident using the configured LLM."
     ),
 )
-def search_runbook(
-    body: SearchRequest,
-    embedder: Embedder = Depends(get_embedder),
-    faiss_store: FaissStore = Depends(get_faiss_store),
-) -> SearchResponse:
+def search_runbook(body: SearchRequest) -> SearchResponse:
 
     if not body.incident_text.strip():
         raise HTTPException(
@@ -72,41 +63,49 @@ def search_runbook(
             detail="incident_text cannot be empty.",
         )
 
-    # ── Step 1: embed the incoming incident text ──────────────────────────────
-    query_vector = embedder.encode(body.incident_text)  # shape: (1, dim)
-
-    # ── Step 2: search FAISS for the nearest cluster ──────────────────────────
+    # ── Step 1: embed + FAISS search + cluster_map lookup ────────────────────
+    # Retriever handles all three steps correctly:
+    #   encode(text) → query vector
+    #   faiss_store.search() → FAISS position index
+    #   cluster_map[position] → cluster_id string ("0", "1", ...)
     try:
-        results = faiss_store.search(query_vector, top_k=body.top_k)
-    except RuntimeError:
+        from backend.rag.retriever import Retriever
+        retriever = Retriever()
+        cluster_id = retriever.find_cluster(body.incident_text, top_k=body.top_k)
+    except RuntimeError as e:
+        # FAISS index or cluster_map missing — pipeline hasn't run yet
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=(
-                "FAISS index is empty. Run POST /api/pipeline/run first "
-                "to generate runbooks."
-            ),
+            detail=str(e),
         )
-
-    if not results:
+    except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="No matching runbook found. Try running the pipeline first.",
+            detail=str(e),
         )
 
-    # results[0] = (cluster_id, distance) — take the closest match
-    cluster_id, _distance = results[0]
+    # ── Step 2: load the runbook for that cluster from disk ───────────────────
+    # Runbooks are saved as cluster_<id>.json by run_pipeline.py
+    # cluster_id is now a bare string like "0", "1" — no prefix needed here
+    import json, os
+    from backend.config import Config
 
-    # ── Step 3: load the runbook for that cluster from disk ───────────────────
-    from backend.rag.retriever import load_runbook_for_cluster
-    runbook = load_runbook_for_cluster(cluster_id)
+    config = Config()
+    runbook_path = os.path.join(config.RUNBOOKS_DIR, f"cluster_{cluster_id}.json")
 
-    if runbook is None:
+    if not os.path.exists(runbook_path):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"No runbook found for cluster '{cluster_id}'. Re-run the pipeline.",
         )
 
-    # ── Step 4: adapt the runbook to the new incident via LLM ────────────────
+    with open(runbook_path, "r", encoding="utf-8") as f:
+        runbook_data = json.load(f)
+
+    from backend.ingestion.schema import Runbook
+    runbook = Runbook(**runbook_data)
+
+    # ── Step 3: adapt the runbook to the new incident via LLM ────────────────
     adapted_steps = None
     adapted = False
 
@@ -118,10 +117,10 @@ def search_runbook(
         )
         adapted = True
     except Exception:
-        # If the LLM call fails, fall back to the raw runbook steps
+        # LLM call failed — fall back to raw runbook steps silently
         adapted_steps = None
 
-    # ── Step 5: build response ────────────────────────────────────────────────
+    # ── Step 4: build response ────────────────────────────────────────────────
     if adapted and adapted_steps:
         steps = [
             AdaptedStep(
@@ -132,7 +131,6 @@ def search_runbook(
             for s in adapted_steps
         ]
     else:
-        # Raw runbook fallback — use stored steps directly
         steps = [
             AdaptedStep(
                 order=s.order,

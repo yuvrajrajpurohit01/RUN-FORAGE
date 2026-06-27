@@ -7,9 +7,6 @@ POST /api/pipeline/run
   — Returns a summary: how many incidents processed, clusters found, runbooks made
   — Runs synchronously (blocking) — fine for a demo / internal tool
     (In production you'd kick this off as a background task)
-
-Note: This just calls run_pipeline.py which already has all the logic.
-The route's only job is HTTP in → pipeline → HTTP out.
 """
 
 from fastapi import APIRouter, HTTPException, status
@@ -31,22 +28,32 @@ class PipelineResponse(BaseModel):
     summary="Run the full clustering + extraction pipeline",
     description=(
         "Loads all incidents from disk, clusters them with DBSCAN, "
-        "extracts consensus runbooks via OpenAI, and saves results. "
+        "extracts consensus runbooks via LLM, and saves results. "
         "Takes 15–60 seconds depending on incident count."
     ),
 )
-def run_pipeline() -> PipelineResponse:
+def run_pipeline_route() -> PipelineResponse:
     try:
-        # Import here to avoid circular imports at module load time
-        from backend.pipeline.run_pipeline import run
+        from backend.ingestion.loader import load_all_incidents
+        from backend.pipeline.run_pipeline import run_pipeline
+        import os
 
-        result = run()
+        DATA_DIR = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
+            "data", "sample_incidents"
+        )
+
+        # Count incidents before running so we can report the number
+        incidents_loaded = len(load_all_incidents(DATA_DIR))
+
+        # run_pipeline() returns list[Runbook]
+        runbooks = run_pipeline(save_to_mongo=False)
 
         return PipelineResponse(
             message="Pipeline completed successfully.",
-            incidents_loaded=result["incidents_loaded"],
-            clusters_found=result["clusters_found"],
-            runbooks_generated=result["runbooks_generated"],
+            incidents_loaded=incidents_loaded,
+            clusters_found=len(runbooks),   # one runbook per cluster
+            runbooks_generated=len(runbooks),
         )
 
     except FileNotFoundError as e:
@@ -55,7 +62,6 @@ def run_pipeline() -> PipelineResponse:
             detail=f"Could not find incident data: {e}",
         )
     except Exception as e:
-        # Broad catch so Streamlit always gets a readable error, not a 500 wall
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Pipeline failed: {str(e)}",
