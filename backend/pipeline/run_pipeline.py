@@ -1,4 +1,4 @@
-# backend/pipeline/run_pipeline.py
+﻿# backend/pipeline/run_pipeline.py
 #
 # End-to-end pipeline orchestrator for RunForge.
 # Run with:  python -m pipeline.run_pipeline   (from backend/ directory)
@@ -7,10 +7,10 @@
 #   1. Load incidents from JSON files
 #   2. Embed each incident (sentence-transformers)
 #   3. Build + save FAISS index
-#   4. Write cluster_map.json (FAISS position → cluster_id) for RAG layer
+#   4. Write cluster_map.json (FAISS position â†’ cluster_id) for RAG layer
 #   5. Cluster embeddings with DBSCAN
-#   6. For each cluster → call OpenAI to extract consensus steps
-#   7. Score + assemble Runbook → save to disk
+#   6. For each cluster â†’ call OpenAI to extract consensus steps
+#   7. Score + assemble Runbook â†’ save to disk
 
 import os
 import sys
@@ -48,9 +48,9 @@ def run_pipeline(save_to_mongo: bool = False) -> list:
     generated = []
 
     # ------------------------------------------------------------------
-    # STEP 1 — Load incidents
+    # STEP 1 â€” Load incidents
     # ------------------------------------------------------------------
-    log.info("Step 1/7 — Loading incidents from %s", DATA_DIR)
+    log.info("Step 1/7 â€” Loading incidents from %s", DATA_DIR)
     incidents = load_all_incidents(DATA_DIR)   # list[Incident] (Pydantic objects)
 
     if not incidents:
@@ -62,9 +62,9 @@ def run_pipeline(save_to_mongo: bool = False) -> list:
     log.info("Loaded %d incidents", len(incident_dicts))
 
     # ------------------------------------------------------------------
-    # STEP 2 — Embed
+    # STEP 2 â€” Embed
     # ------------------------------------------------------------------
-    log.info("Step 2/7 — Embedding incidents")
+    log.info("Step 2/7 â€” Embedding incidents")
     embedder = Embedder()
 
     texts = [
@@ -75,9 +75,9 @@ def run_pipeline(save_to_mongo: bool = False) -> list:
     log.info("Embeddings shape: %s", embeddings.shape)
 
     # ------------------------------------------------------------------
-    # STEP 3 — Build + save FAISS index
+    # STEP 3 â€” Build + save FAISS index
     # ------------------------------------------------------------------
-    log.info("Step 3/7 — Building FAISS index")
+    log.info("Step 3/7 â€” Building FAISS index")
     os.makedirs(FAISS_DIR, exist_ok=True)
 
     incident_ids = [inc["id"] for inc in incident_dicts]
@@ -87,9 +87,9 @@ def run_pipeline(save_to_mongo: bool = False) -> list:
     log.info("FAISS index saved to %s", FAISS_DIR)
 
     # ------------------------------------------------------------------
-    # STEP 4 — Cluster with DBSCAN
+    # STEP 4 â€” Cluster with DBSCAN
     # ------------------------------------------------------------------
-    log.info("Step 4/7 — Clustering with DBSCAN")
+    log.info("Step 4/7 â€” Clustering with DBSCAN")
     clusterer = Clusterer(eps=0.9, min_samples=2)
     labels = clusterer.fit(embeddings)
 
@@ -107,29 +107,29 @@ def run_pipeline(save_to_mongo: bool = False) -> list:
         return []
 
     # ------------------------------------------------------------------
-    # STEP 5 — Write cluster_map.json
-    # Maps FAISS vector position → cluster_id string ("0", "1", ...)
+    # STEP 5 â€” Write cluster_map.json
+    # Maps FAISS vector position â†’ cluster_id string ("0", "1", ...)
     # retriever.py loads this to translate FAISS results back to cluster IDs
     # ------------------------------------------------------------------
-    log.info("Step 5/7 — Writing cluster_map.json")
+    log.info("Step 5/7 â€” Writing cluster_map.json")
     os.makedirs(RUNBOOKS_DIR, exist_ok=True)
 
     cluster_map = {}
     for faiss_pos, label in enumerate(labels):
         if label != -1:
-            # BUG FIX: store bare cluster ID ("0", "1") — no "cluster_" prefix here.
+            # BUG FIX: store bare cluster ID ("0", "1") â€” no "cluster_" prefix here.
             # The prefix is added at display/file-naming time only, not in the map.
             cluster_map[str(faiss_pos)] = str(int(label))
 
     with open(CLUSTER_MAP_PATH, "w") as f:
         json.dump(cluster_map, f, indent=2)
-    log.info("cluster_map.json written → %s", CLUSTER_MAP_PATH)
+    log.info("cluster_map.json written â†’ %s", CLUSTER_MAP_PATH)
 
     # ------------------------------------------------------------------
-    # STEP 6+7 — Per cluster: extract → generate → save
+    # STEP 6+7 â€” Per cluster: extract â†’ generate â†’ save
     # ------------------------------------------------------------------
     for cluster_id, cluster_incident_dicts in clustered_dicts.items():
-        log.info("Processing cluster %d — %d incidents", cluster_id, len(cluster_incident_dicts))
+        log.info("Processing cluster %d â€” %d incidents", cluster_id, len(cluster_incident_dicts))
 
         # Extract consensus steps via LLM (dicts are fine here)
         try:
@@ -153,7 +153,7 @@ def run_pipeline(save_to_mongo: bool = False) -> list:
         # Passing the full list caused every runbook to show the same
         # dominant tags across all categories ("database / auth").
         #
-        # BUG FIX 2: pass bare str(cluster_id) — no "cluster_" prefix.
+        # BUG FIX 2: pass bare str(cluster_id) â€” no "cluster_" prefix.
         # The old code passed f"cluster_{cluster_id}" which then got stored
         # as cluster_id="cluster_0", and any code printing f"cluster_{rb.cluster_id}"
         # produced "cluster_cluster_0".
@@ -161,7 +161,7 @@ def run_pipeline(save_to_mongo: bool = False) -> list:
 
         try:
             runbook = generate_runbook(
-                cluster_id=str(cluster_id),             # "0", "1", "2" — clean
+                cluster_id=str(cluster_id),             # "0", "1", "2" â€” clean
                 incidents=cluster_incidents_pydantic,   # only THIS cluster's incidents
                 llm_extraction=llm_extraction,
             )
@@ -173,7 +173,7 @@ def run_pipeline(save_to_mongo: bool = False) -> list:
         cluster_file = os.path.join(RUNBOOKS_DIR, f"cluster_{cluster_id}.json")
         with open(cluster_file, "w") as f:
             json.dump(runbook.model_dump(), f, indent=2)
-        log.info("Saved runbook → %s", cluster_file)
+        log.info("Saved runbook â†’ %s", cluster_file)
 
         if save_to_mongo:
             _save_to_mongo(runbook.model_dump())
@@ -198,7 +198,7 @@ def _save_to_mongo(runbook: dict) -> None:
 
 if __name__ == "__main__":
     results = run_pipeline(save_to_mongo=False)
-    print(f"\n✅ Done. {len(results)} runbooks generated.\n")
+    print(f"\nâœ… Done. {len(results)} runbooks generated.\n")
     for rb in results:
-        # cluster_id is now "0", "1" etc — prefix added here for display only
-        print(f"  • [cluster_{rb.cluster_id}] {rb.title}  ({rb.incident_count} incidents, {len(rb.steps)} steps)")
+        # cluster_id is now "0", "1" etc â€” prefix added here for display only
+        print(f"  â€¢ [cluster_{rb.cluster_id}] {rb.title}  ({rb.incident_count} incidents, {len(rb.steps)} steps)")
