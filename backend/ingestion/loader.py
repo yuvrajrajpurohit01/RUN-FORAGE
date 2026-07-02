@@ -6,7 +6,7 @@
 #   - Returning a clean list of Incident objects for the rest of the pipeline
 #
 # Usage:
-#   from backend.ingestion.loader import load_incidents_from_file, load_all_incidents
+#   from ingestion.loader import load_incidents_from_file, load_all_incidents
 #
 #   incidents = load_incidents_from_file("backend/data/sample_incidents/db_incidents.json")
 #   all_incidents = load_all_incidents("backend/data/sample_incidents/")
@@ -55,8 +55,8 @@ def load_incidents_from_file(filepath: Union[str, Path]) -> list[Incident]:
             incident = Incident(**raw_incident)
             incidents.append(incident)
         except ValidationError as e:
-            # Don't crash the whole pipeline for one bad record — just warn and skip
-            print(f"[loader] WARNING: Skipping incident {i} in {filepath.name} — validation failed:\n{e}")
+            # Don't crash the whole pipeline for one bad record â€” just warn and skip
+            print(f"[loader] WARNING: Skipping incident {i} in {filepath.name} â€” validation failed:\n{e}")
 
     print(f"[loader] Loaded {len(incidents)} valid incidents from {filepath.name}")
     return incidents
@@ -66,7 +66,7 @@ def load_all_incidents(folder_path: Union[str, Path]) -> list[Incident]:
     """
     Load and validate all incidents from every .json file in a folder.
 
-    Useful for ingesting all sample data at once — db, deploy, auth, etc.
+    Useful for ingesting all sample data at once â€” db, deploy, auth, etc.
 
     Args:
         folder_path: Path to the folder containing incident JSON files.
