@@ -2,10 +2,10 @@
 backend/api/routes/ingest.py
 
 POST /api/ingest
-  — Accepts a single incident in JSON body
-  — Validates it against the Incident schema
-  — Appends it to a local JSON file (one file per source tag)
-  — Returns the saved incident with a 201 Created
+  â€” Accepts a single incident in JSON body
+  â€” Validates it against the Incident schema
+  â€” Appends it to a local JSON file (one file per source tag)
+  â€” Returns the saved incident with a 201 Created
 
 Why save to JSON and not MongoDB?
   The folder structure uses JSON files as the primary store
@@ -22,7 +22,7 @@ from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, Field
 from typing import Optional
 
-from backend.ingestion.schema import Incident
+from ingestion.schema import Incident
 
 router = APIRouter()
 
@@ -34,7 +34,7 @@ INCIDENTS_DIR.mkdir(parents=True, exist_ok=True)
 class IngestRequest(BaseModel):
     """
     Request body for POST /api/ingest.
-    id and created_at are optional — we auto-generate them if missing.
+    id and created_at are optional â€” we auto-generate them if missing.
     Everything else is required (mirrors the Incident schema).
     """
     title: str
@@ -77,7 +77,7 @@ def ingest_incident(body: IngestRequest) -> IngestResponse:
     )
 
     # Pick a filename based on the first tag, fallback to "manual"
-    # e.g. tags=["database","postgres"] → saves to db_incidents.json
+    # e.g. tags=["database","postgres"] â†’ saves to db_incidents.json
     primary_tag = body.tags[0].lower().replace(" ", "_") if body.tags else "manual"
     target_file = INCIDENTS_DIR / f"{primary_tag}_incidents.json"
 

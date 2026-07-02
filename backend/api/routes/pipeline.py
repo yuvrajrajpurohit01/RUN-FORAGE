@@ -2,10 +2,10 @@
 backend/api/routes/pipeline.py
 
 POST /api/pipeline/run
-  — Triggers the full end-to-end pipeline:
-      load incidents → embed → cluster → extract → score → save runbooks
-  — Returns a summary: how many incidents processed, clusters found, runbooks made
-  — Runs synchronously (blocking) — fine for a demo / internal tool
+  â€” Triggers the full end-to-end pipeline:
+      load incidents â†’ embed â†’ cluster â†’ extract â†’ score â†’ save runbooks
+  â€” Returns a summary: how many incidents processed, clusters found, runbooks made
+  â€” Runs synchronously (blocking) â€” fine for a demo / internal tool
     (In production you'd kick this off as a background task)
 """
 
@@ -29,13 +29,13 @@ class PipelineResponse(BaseModel):
     description=(
         "Loads all incidents from disk, clusters them with DBSCAN, "
         "extracts consensus runbooks via LLM, and saves results. "
-        "Takes 15–60 seconds depending on incident count."
+        "Takes 15â€“60 seconds depending on incident count."
     ),
 )
 def run_pipeline_route() -> PipelineResponse:
     try:
-        from backend.ingestion.loader import load_all_incidents
-        from backend.pipeline.run_pipeline import run_pipeline
+        from ingestion.loader import load_all_incidents
+        from pipeline.run_pipeline import run_pipeline
         import os
 
         DATA_DIR = os.path.join(
